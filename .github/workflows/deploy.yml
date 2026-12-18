@@ -1,0 +1,51 @@
+name: CI/CD Deploy Library App to AWS
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build-test-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository Code
+        uses: actions/checkout@v4
+
+      - name: 2. Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 3. Install Dependencies & Run Automated Tests
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+
+      - name: 4. Create Backup Zip Archive
+        run: |
+          zip -r library-backup-${{ github.run_number }}.zip app.py test_app.py requirements.txt templates/
+
+      - name: 5. Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: 6. Sync Zip to S3 Bucket
+        run: |
+          aws s3 cp library-backup-${{ github.run_number }}.zip s3://${{ secrets.S3_BUCKET_NAME }}/backups/
+
+      - name: 7. Deploy & Restart App on AWS EC2 via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            cd /home/ubuntu/online-library-cicd
+            git pull origin main
+            source venv/bin/activate
+            pip install -r requirements.txt
+            sudo systemctl restart libraryapp
